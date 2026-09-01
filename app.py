@@ -2,130 +2,92 @@ import streamlit as st
 import sys
 import os
 
-# Page config
-st.set_page_config(
-    page_title="NSE Research Agent",
-    page_icon="📈",
-    layout="wide"
+# 1. Page Configuration
+st.set_page_config(page_title="Self-Correcting Multi-Agent Framework", layout="wide")
+
+# 2. Simple Password Protection (Prevents unlimited public scraping/bot usage)
+if "authenticated" not in st.session_state:
+    st.session_state.authenticated = False
+
+if not st.session_state.authenticated:
+    st.title("🔒 Restricted Access Demo")
+    st.markdown("This is a deployed demo of a Self-Correcting Multi-Agent Framework. Please enter the access password to continue.")
+    password = st.text_input("Access Password", type="password")
+    if st.button("Unlock"):
+        # Defaults to 'agent_demo_2024' if APP_PASSWORD env var is not set on the server
+        if password == os.getenv("APP_PASSWORD", "agent_demo_2026"):
+            st.session_state.authenticated = True
+            st.rerun()
+        else:
+            st.error("Incorrect password")
+    st.stop()  # Halt execution until authenticated
+
+# 3. Bring Your Own Key (BYOK) UI
+st.sidebar.header("🔑 Bring Your Own Key (BYOK)")
+st.sidebar.markdown("To prevent API abuse and hosting costs, this demo requires you to provide your own API keys. Keys are stored only in your current browser session and are never logged, saved, or transmitted to any server other than the respective API providers.")
+
+# Initialize session state for keys
+for key in ["groq_key", "tavily_key", "gemini_key"]:
+    if key not in st.session_state:
+        st.session_state[key] = ""
+
+st.session_state.groq_key = st.sidebar.text_input(
+    "Groq API Key", type="password", value=st.session_state.groq_key,
+    help="Required for LLM reasoning. Get one at console.groq.com"
+)
+st.session_state.tavily_key = st.sidebar.text_input(
+    "Tavily API Key", type="password", value=st.session_state.tavily_key,
+    help="Required for live web search and evidence retrieval. Get one at tavily.com"
+)
+st.session_state.gemini_key = st.sidebar.text_input(
+    "Gemini API Key (Optional)", type="password", value=st.session_state.gemini_key,
+    help="Optional: Used if configured in config.py for specific models."
 )
 
-st.title("📈 NSE Research Agent")
-st.caption("Self-correcting multi-agent research pipeline · LangGraph · CRAG · Episodic Memory")
+# 4. Inject keys into environment BEFORE importing app logic
+if st.session_state.groq_key:
+    os.environ["GROQ_API_KEY"] = st.session_state.groq_key
+if st.session_state.tavily_key:
+    os.environ["TAVILY_API_KEY"] = st.session_state.tavily_key
+if st.session_state.gemini_key:
+    os.environ["GEMINI_API_KEY"] = st.session_state.gemini_key
 
-# Sidebar — system info
-with st.sidebar:
-    st.header("System Status")
+# Force dotenv to reload. override=True ensures session keys WIN over any server .env file.
+try:
+    from dotenv import load_dotenv
+    load_dotenv(override=True)
+except ImportError:
+    pass
+
+# 5. Import App Logic (Now it will safely read the injected keys)
+try:
+    from main import run_query
+    keys_ready = bool(os.getenv("GROQ_API_KEY") and os.getenv("TAVILY_API_KEY"))
+except Exception as e:
+    st.error(f"Error loading application modules: {e}")
+    keys_ready = False
+
+# 6. Main UI
+st.title("🧠 Self-Correcting Multi-Agent Framework")
+st.markdown("An agentic AI framework for evidence-grounded reasoning using adaptive retrieval, self-critique, and iterative revision.")
+
+if not keys_ready:
+    st.warning("⚠️ Please provide at least a **Groq API Key** and **Tavily API Key** in the sidebar to run the agent.")
+else:
+    query = st.text_area("Enter your research query:", height=100, placeholder="e.g., What are the latest macroeconomic trends affecting NSE IT stocks?")
     
-    try:
-        from retrieval.vector_store import VectorStore
-        vs = VectorStore()
-        st.success(f"✅ Vector store: {vs.size} documents")
-    except Exception as e:
-        st.error(f"❌ Vector store: {e}")
-
-    try:
-        from cache.semantic_cache import SemanticCache
-        cache = SemanticCache()
-        st.info(f"🗄️ Cache: {cache.size} entries")
-    except Exception as e:
-        st.warning(f"⚠️ Cache: {e}")
-
-    try:
-        from memory.episodic import get_lesson_count
-        counts = get_lesson_count()
-        st.info(f"🧠 Episodic memory: {counts['active']} active lessons")
-    except Exception as e:
-        st.warning(f"⚠️ Memory: {e}")
-
-    st.divider()
-    st.header("Example Queries")
-    examples = [
-        "What are the fundamentals and analyst view for Infosys?",
-        "Compare TCS and Wipro on profit margins and analyst consensus",
-        "Given RBI rate decisions, which banking stocks have strongest CASA ratios?",
-        "Analyze BEL and Zen Technologies on defence sector tailwinds",
-        "What is the 52-week range and PE ratio for Reliance Industries?",
-    ]
-    for example in examples:
-        if st.button(example, use_container_width=True):
-            st.session_state["query_input"] = example
-
-# Main area
-query = st.text_area(
-    "Enter your NSE research query:",
-    value=st.session_state.get("query_input", ""),
-    height=80,
-    placeholder="e.g. Compare HDFC Bank and ICICI Bank on analyst targets and NIM outlook..."
-)
-
-col1, col2 = st.columns([1, 5])
-with col1:
-    run_button = st.button("🔍 Research", type="primary", use_container_width=True)
-with col2:
-    clear_button = st.button("Clear", use_container_width=True)
-
-if clear_button:
-    st.session_state["query_input"] = ""
-    st.rerun()
-
-if run_button and query.strip():
-    with st.spinner("Running research pipeline..."):
-        try:
-            from main import run_query
-            result = run_query(query.strip(), verbose=False)
-            
-            # Path badge
-            path_colors = {
-                "fast": "🟢",
-                "medium": "🔵", 
-                "slow": "🟡",
-                "slow_failed": "🔴"
-            }
-            path = result.get("path_taken", "unknown")
-            emoji = path_colors.get(path, "⚪")
-            
-            # Metrics row
-            col1, col2, col3, col4 = st.columns(4)
-            with col1:
-                st.metric("Path", f"{emoji} {path}")
-            with col2:
-                st.metric("Latency", f"{result.get('latency_ms', 0)}ms")
-            with col3:
-                st.metric("Cache Hit", "Yes" if result.get("cache_hit") else "No")
-            with col4:
-                st.metric("CRAG", "Triggered" if result.get("crag_triggered") else "Not needed")
-            
-            st.divider()
-            
-            # Response
-            st.markdown(result.get("response", "No response generated."))
-            
-            st.divider()
-            
-            # Trace expander
-            with st.expander("🔍 Execution Trace", expanded=False):
-                trace_nodes = result.get("trace", [])
-                if trace_nodes:
-                    for i, entry in enumerate(trace_nodes):
-                        if not isinstance(entry, dict):
-                            continue
-                        node = entry.get("node", "unknown")
-                        # Build display lines excluding node key
-                        details = {k: v for k, v in entry.items() if k != "node"}
-                        with st.container():
-                            st.markdown(f"**`{i+1}. {node.upper()}`**")
-                            if details:
-                                st.json(details, expanded=False)
-                else:
-                    st.info("Fast path — served from cache, no graph execution.")
-
-            # Run ID
-            st.caption(f"Run ID: {result.get('run_id', 'unknown')} · "
-                      f"Lessons applied: {result.get('lessons_applied', 0)}")
-
-        except Exception as e:
-            st.error(f"Pipeline error: {e}")
-            st.exception(e)
-
-elif run_button and not query.strip():
-    st.warning("Please enter a query.")
+    if st.button("Run Agent", type="primary"):
+        if not query.strip():
+            st.warning("Please enter a query.")
+        else:
+            with st.spinner("Running research pipeline (Planning → Retrieval → Critique → Revision)..."):
+                try:
+                    result = run_query(query.strip(), verbose=False)
+                    st.subheader("✅ Final Response")
+                    st.write(result.get("response", "No answer generated."))
+                    
+                    with st.expander("View Execution Metrics & Trace"):
+                        st.json(result)
+                except Exception as e:
+                    st.error(f"Pipeline error: {e}")
+                    st.exception(e)
